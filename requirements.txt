@@ -1,0 +1,8 @@
+# Database
+psycopg[binary]==3.3.9
+
+# Testing
+pytest==9.2.0
+
+# Code quality
+ruff==0.17.5
