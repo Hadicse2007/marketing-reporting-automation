@@ -26,6 +26,7 @@ class CampaignRecord:
     impressions: int
     clicks: int
     leads: int
+    source_row_number: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -188,6 +189,7 @@ def _validate_row(
         impressions=counts["impressions"],
         clicks=counts["clicks"],
         leads=counts["leads"],
+        source_row_number=row_number,
     )
 
 
