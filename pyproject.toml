@@ -1,3 +1,22 @@
+
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "marketing-reporting-automation"
+version = "0.1.0"
+description = "Automated marketing campaign reporting with Python and PostgreSQL."
+requires-python = ">=3.14"
+dependencies = [
+    "openpyxl>=3.1.5,<4.0",
+    "psycopg[binary]==3.3.9",
+    "python-dotenv==1.2.4",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
