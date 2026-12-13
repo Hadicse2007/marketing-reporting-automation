@@ -261,3 +261,87 @@ def test_empty_rejected_rows_return_zero(
         db_connection,
         batch_id,
     ) == ()
+
+
+def test_lists_campaign_records_across_batches_for_date_range(
+    db_connection: Connection,
+) -> None:
+    first_batch = create_batch(
+        db_connection,
+        sha256(b"reporting-range-batch-one").hexdigest(),
+        total_rows=2,
+        accepted_rows=2,
+        rejected_rows=0,
+    )
+
+    second_batch = create_batch(
+        db_connection,
+        sha256(b"reporting-range-batch-two").hexdigest(),
+        total_rows=1,
+        accepted_rows=1,
+        rejected_rows=0,
+    )
+
+    early_record = CampaignRecord(
+        date=date(2026, 12, 1),
+        campaign="Alpha",
+        spend=Decimal("10.00"),
+        impressions=100,
+        clicks=10,
+        leads=1,
+        source_row_number=2,
+    )
+
+    first_expected = CampaignRecord(
+        date=date(2026, 12, 2),
+        campaign="Beta",
+        spend=Decimal("20.00"),
+        impressions=200,
+        clicks=20,
+        leads=2,
+        source_row_number=3,
+    )
+
+    second_expected = CampaignRecord(
+        date=date(2026, 12, 3),
+        campaign="Gamma",
+        spend=Decimal("30.00"),
+        impressions=300,
+        clicks=30,
+        leads=3,
+        source_row_number=2,
+    )
+
+    CampaignRepository.insert_many(
+        db_connection,
+        first_batch,
+        (early_record, first_expected),
+    )
+
+    CampaignRepository.insert_many(
+        db_connection,
+        second_batch,
+        (second_expected,),
+    )
+
+    result = CampaignRepository.list_by_date_range(
+        db_connection,
+        date(2026, 12, 2),
+        date(2026, 12, 3),
+    )
+
+    assert result == (first_expected, second_expected)
+
+
+def test_rejects_invalid_reporting_date_range(
+    db_connection: Connection,
+) -> None:
+    with pytest.raises(
+        ValueError,
+        match="start_date cannot be after end_date",
+    ):
+        CampaignRepository.list_by_date_range(
+            db_connection,
+            date(2026, 12, 31),
+            date(2026, 12, 1),
+        )

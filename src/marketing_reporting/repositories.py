@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 
 from psycopg import Connection
 from psycopg.types.json import Jsonb
@@ -168,6 +169,54 @@ class CampaignRepository:
             ORDER BY source_row_number
             """,
             (import_batch_id,),
+        ).fetchall()
+
+        return tuple(
+            CampaignRecord(
+                date=row[0],
+                campaign=row[1],
+                spend=row[2],
+                impressions=row[3],
+                clicks=row[4],
+                leads=row[5],
+                source_row_number=row[6],
+            )
+            for row in rows
+        )
+
+    
+    @staticmethod
+    def list_by_date_range(
+        conn: Connection,
+        start_date: date,
+        end_date: date,
+    ) -> tuple[CampaignRecord, ...]:
+        """Retrieve campaign records within an inclusive date range."""
+
+        if start_date > end_date:
+            raise ValueError(
+                "start_date cannot be after end_date."
+            )
+
+        rows = conn.execute(
+            """
+            SELECT
+                campaign_date,
+                campaign_name,
+                spend,
+                impressions,
+                clicks,
+                leads,
+                source_row_number
+            FROM campaign_records
+            WHERE campaign_date BETWEEN %s AND %s
+            ORDER BY
+                campaign_date,
+                campaign_name,
+                import_batch_id,
+                source_row_number
+            """,
+            (start_date, end_date),
         ).fetchall()
 
         return tuple(
