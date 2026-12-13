@@ -176,3 +176,20 @@ def test_sample_campaign_csv_contains_valid_records() -> None:
     assert result.total_rows == 6
     assert result.accepted_count == 6
     assert result.rejected_count == 0
+
+def test_preserves_original_source_row_number(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "campaigns.csv"
+
+    path.write_text(
+        HEADER
+        + "invalid-date,Campaign A,10,100,5,2\n"
+        + "2026-11-02,Campaign B,20,200,10,4\n",
+        encoding="utf-8",
+    )
+
+    result = read_campaign_csv(path)
+
+    assert result.rejected_rows[0].row_number == 2
+    assert result.valid_records[0].source_row_number == 3

@@ -6,3 +6,5 @@ pytest==9.2.0
 
 # Code quality
 ruff==0.17.5
+
+python-dotenv==1.2.4
