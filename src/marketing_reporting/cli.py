@@ -2,20 +2,39 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import sys
 from collections.abc import Sequence
 from datetime import date
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 import psycopg
 
 from .database import get_connection
+from .logging_config import configure_logging
 from .report_exporter import (
     export_report_csv,
     export_report_excel,
 )
 from .reporting import generate_campaign_report
 
+logger = logging.getLogger(__name__)
+configure_logging()
+
+def _format_metric(
+    value: Decimal | None,
+    suffix: str = "",
+) -> str:
+    if value is None:
+        return "N/A"
+
+    rounded = value.quantize(
+        Decimal("0.01"),
+        rounding=ROUND_HALF_UP,
+    )
+
+    return f"{rounded:.2f}{suffix}"
 
 def _parse_date(value: str) -> date:
     try:
@@ -105,6 +124,13 @@ def _run_report(args: argparse.Namespace) -> int:
         args.end_date,
         args.format,
     )
+    logger.info(
+    "Generating campaign report: "
+    "start_date=%s end_date=%s format=%s",
+    args.start_date,
+    args.end_date,
+    args.format,
+    )
 
     with get_connection() as conn:
         report = generate_campaign_report(
@@ -126,6 +152,14 @@ def _run_report(args: argparse.Namespace) -> int:
 
     summary = report.overall_summary
 
+    logger.info(
+    "Campaign report generated successfully: "
+    "campaigns=%d records=%d output=%s",
+    len(report.campaigns),
+    summary.campaign_count,
+    exported_path,
+    )
+
     print("\nMarketing Campaign Report Generated")
     print("-----------------------------------")
     print(f"Date range: {args.start_date} to {args.end_date}")
@@ -135,9 +169,11 @@ def _run_report(args: argparse.Namespace) -> int:
     print(f"Total impressions: {summary.total_impressions}")
     print(f"Total clicks: {summary.total_clicks}")
     print(f"Total leads: {summary.total_leads}")
-    print(f"CTR: {summary.ctr_percent}")
-    print(f"CPC: {summary.cpc}")
-    print(f"CPL: {summary.cpl}")
+    print(
+    f"CTR: {_format_metric(summary.ctr_percent, '%')}"
+    )
+    print(f"CPC: {_format_metric(summary.cpc)}")
+    print(f"CPL: {_format_metric(summary.cpl)}")
     print(f"\nReport saved to: {exported_path.resolve()}")
 
     return 0
@@ -148,14 +184,39 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
-        if args.command == "report":
-            return _run_report(args)
+        configure_logging()
 
-    except (psycopg.Error, OSError, ValueError) as exc:
+        logger.info(
+            "CLI command started: %s",
+            args.command,
+        )
+
+        if args.command == "report":
+            exit_code = _run_report(args)
+
+            logger.info(
+                "CLI command completed: %s",
+                args.command,
+            )
+
+            return exit_code
+
+    except (
+        psycopg.Error,
+        OSError,
+        RuntimeError,
+        ValueError,
+    ) as exc:
+        logger.error(
+            "CLI command failed: %s",
+            exc,
+        )
+
         print(
             f"Error: {exc}",
             file=sys.stderr,
         )
+
         return 1
 
     return 0

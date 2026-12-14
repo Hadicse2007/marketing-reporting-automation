@@ -84,7 +84,7 @@ def test_exports_overall_and_campaign_data_to_csv(
     assert rows[0]["total_impressions"] == "2000"
     assert rows[0]["total_clicks"] == "150"
     assert rows[0]["total_leads"] == "101"
-    assert rows[0]["ctr_percent"] == "7.5"
+    assert rows[0]["ctr_percent"] == "7.50"
 
     assert rows[1]["campaign"] == "Alpha"
     assert rows[2]["campaign"] == "Beta"

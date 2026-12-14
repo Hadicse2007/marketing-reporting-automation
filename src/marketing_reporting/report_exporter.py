@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 from openpyxl import Workbook
@@ -25,6 +26,11 @@ CSV_COLUMNS = (
     "cpl",
 )
 
+DECIMAL_PLACES = Decimal("0.01")
+
+DECIMAL_NUMBER_FORMAT = "#,##0.00"
+PERCENT_NUMBER_FORMAT = '0.00"%"'
+
 
 def _prepare_output_path(
     file_path: str | Path,
@@ -45,18 +51,20 @@ def _prepare_output_path(
     return path
 
 
+def _format_decimal(
+    value: Decimal | int | float | None,
+) -> str:
+    """Format a numeric report value to two decimal places."""
 
-def _format_decimal(value: object) -> str:
     if value is None:
         return ""
 
-    formatted = str(value)
+    rounded = Decimal(str(value)).quantize(
+        DECIMAL_PLACES,
+        rounding=ROUND_HALF_UP,
+    )
 
-    if "." in formatted:
-        formatted = formatted.rstrip("0").rstrip(".")
-
-    return formatted
-
+    return f"{rounded:.2f}"
 
 
 def _safe_spreadsheet_text(value: str) -> str:
@@ -106,7 +114,6 @@ def export_report_csv(
         encoding="utf-8-sig",
         newline="",
     ) as csv_file:
-
         writer = csv.DictWriter(
             csv_file,
             fieldnames=CSV_COLUMNS,
@@ -198,8 +205,6 @@ def export_report_excel(
         size=12,
     )
 
-    summary_sheet.append([]) if False else None
-
     summary_sheet["A5"] = "Metric"
     summary_sheet["B5"] = "Value"
 
@@ -234,10 +239,10 @@ def export_report_excel(
             value=value,
         )
 
-    summary_sheet["B7"].number_format = "#,##0.00"
-    summary_sheet["B11"].number_format = '0.00"%"'
-    summary_sheet["B12"].number_format = "#,##0.00"
-    summary_sheet["B13"].number_format = "#,##0.00"
+    summary_sheet["B7"].number_format = DECIMAL_NUMBER_FORMAT
+    summary_sheet["B11"].number_format = PERCENT_NUMBER_FORMAT
+    summary_sheet["B12"].number_format = DECIMAL_NUMBER_FORMAT
+    summary_sheet["B13"].number_format = DECIMAL_NUMBER_FORMAT
 
     summary_sheet.column_dimensions["A"].width = 25
     summary_sheet.column_dimensions["B"].width = 20
@@ -294,22 +299,22 @@ def export_report_excel(
         campaign_sheet.cell(
             row=row_number,
             column=3,
-        ).number_format = "#,##0.00"
+        ).number_format = DECIMAL_NUMBER_FORMAT
 
         campaign_sheet.cell(
             row=row_number,
             column=7,
-        ).number_format = '0.00"%"'
+        ).number_format = PERCENT_NUMBER_FORMAT
 
         campaign_sheet.cell(
             row=row_number,
             column=8,
-        ).number_format = "#,##0.00"
+        ).number_format = DECIMAL_NUMBER_FORMAT
 
         campaign_sheet.cell(
             row=row_number,
             column=9,
-        ).number_format = "#,##0.00"
+        ).number_format = DECIMAL_NUMBER_FORMAT
 
     widths = {
         "A": 28,
@@ -328,9 +333,7 @@ def export_report_excel(
 
     campaign_sheet.freeze_panes = "A2"
 
-    campaign_sheet.auto_filter.ref = (
-        campaign_sheet.dimensions
-    )
+    campaign_sheet.auto_filter.ref = campaign_sheet.dimensions
 
     workbook.save(output_path)
 

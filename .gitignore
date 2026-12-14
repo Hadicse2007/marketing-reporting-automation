@@ -21,3 +21,10 @@ dist/
 
 # IDE
 .vscode/
+
+# Generated reports
+reports/
+
+# Application logs
+logs/
+*.log

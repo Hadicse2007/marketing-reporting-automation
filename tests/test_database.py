@@ -1,7 +1,7 @@
 
 import pytest
 
-from marketing_reporting import database
+from marketing_reporting import config, database
 
 
 def test_get_database_url_reads_environment_variable(
@@ -12,7 +12,7 @@ def test_get_database_url_reads_environment_variable(
     )
 
     monkeypatch.setattr(
-        database,
+        config,
         "load_dotenv",
         lambda path: None,
     )
@@ -25,7 +25,7 @@ def test_get_database_url_raises_when_missing(
     monkeypatch,
 ) -> None:
     monkeypatch.setattr(
-        database,
+        config,
         "load_dotenv",
         lambda path: None,
     )
@@ -49,7 +49,7 @@ def test_get_connection_uses_database_url(
     received_urls = []
 
     monkeypatch.setattr(
-        database,
+        config,
         "load_dotenv",
         lambda path: None,
     )
