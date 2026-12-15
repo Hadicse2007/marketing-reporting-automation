@@ -1,13 +1,19 @@
 from __future__ import annotations
 
+import csv
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+from openpyxl import load_workbook
 from psycopg import Connection
 
 from marketing_reporting.import_service import CampaignImportService
+from marketing_reporting.report_exporter import (
+    export_report_csv,
+    export_report_excel,
+)
 from marketing_reporting.reporting import generate_campaign_report
 from marketing_reporting.repositories import (
     CampaignRepository,
@@ -67,8 +73,28 @@ def test_full_pipeline_imports_reports_and_exports(
     )
 
     first_outcome = service.import_file(source)
+
+    counts_after_first_import = db_connection.execute(
+        """
+        SELECT
+            (SELECT COUNT(*) FROM campaign_import_batches),
+            (SELECT COUNT(*) FROM campaign_records),
+            (SELECT COUNT(*) FROM campaign_import_rejections)
+        """
+    ).fetchone()
+
     duplicate_outcome = service.import_file(source)
 
+    counts_after_duplicate_import = db_connection.execute(
+        """
+        SELECT
+            (SELECT COUNT(*) FROM campaign_import_batches),
+            (SELECT COUNT(*) FROM campaign_records),
+            (SELECT COUNT(*) FROM campaign_import_rejections)
+        """
+    ).fetchone()
+
+    assert counts_after_duplicate_import == counts_after_first_import
     assert first_outcome.total_rows == 5
     assert first_outcome.accepted_rows == 4
     assert first_outcome.rejected_rows == 1
@@ -119,4 +145,38 @@ def test_full_pipeline_imports_reports_and_exports(
     assert overall.cpc == Decimal("0.5")
     assert overall.cpl == Decimal("5")
 
-    {item.campaign: item.summary for item in report.campaigns}
+    campaign_summaries = {
+        item.campaign: item.summary
+        for item in report.campaigns
+    }
+
+    assert campaign_summaries["Alpha Search"].total_spend == Decimal("120.00")
+    assert campaign_summaries["Alpha Search"].total_clicks == 150
+    assert campaign_summaries["Beta Social"].total_spend == Decimal("30.00")
+    assert campaign_summaries["Beta Social"].total_leads == 15
+
+    csv_path = export_report_csv(
+        report,
+        tmp_path / "campaign_report.csv",
+    )
+    with csv_path.open(
+        "r",
+        encoding="utf-8-sig",
+        newline="",
+    ) as csv_file:
+        csv_rows = list(csv.DictReader(csv_file))
+
+    assert len(csv_rows) == 3
+    assert csv_rows[0]["record_type"] == "overall"
+    assert csv_rows[0]["total_spend"] == "150.00"
+    assert csv_rows[0]["ctr_percent"] == "10.00"
+
+    excel_path = export_report_excel(
+        report,
+        tmp_path / "campaign_report.xlsx",
+    )
+    workbook = load_workbook(excel_path, data_only=True)
+
+    assert workbook.sheetnames == ["Summary", "Campaigns"]
+    assert workbook["Summary"]["B7"].value == 150
+    assert workbook["Campaigns"].max_row == 3

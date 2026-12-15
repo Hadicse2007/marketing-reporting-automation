@@ -1,320 +1,329 @@
 # Marketing Reporting Automation
 
-A Python and PostgreSQL project for importing, validating, storing, and
-calculating performance metrics from digital marketing campaign CSV
-files.
+A Python and PostgreSQL application that imports marketing campaign CSV exports, validates source data, stores accepted and rejected records, prevents duplicate-file imports, calculates campaign performance metrics, and generates CSV and Excel reports.
 
-The current implementation focuses on reliable batch imports, row-level
-data-quality reporting, duplicate-file protection, and deterministic
-campaign metrics. It uses synthetic campaign data for development and
-testing.
+This repository represents the **campaign reporting project** in the Week 5 AI Automation Engineer Career Roadmap. It uses synthetic campaign data for development, testing, and demonstration.
 
 ## Project Status
 
-The foundation and database-import milestones are implemented.
+The campaign reporting prototype is implemented and locally verified.
 
--   CSV parsing and validation are implemented.
--   Accepted campaign rows and rejected rows are persisted in
-    PostgreSQL.
--   Import batches are tracked with a SHA-256 file fingerprint.
--   Re-importing the same file bytes does not insert the batch again.
--   Database writes for a batch are committed or rolled back together.
--   Per-record and aggregate CTR, CPC, and CPL calculations are
-    implemented.
--   Automated tests, Ruff checks, Python compilation, and dependency
-    checks have been run successfully in the current development
-    environment.
+### Implemented features
 
-**Current local verification:** the latest terminal output shared for
-this project reported `43 passed`, Ruff reported `All checks passed!`,
-`compileall` completed without errors, and `pip check` reported no
-broken requirements.
+- CSV file-level and row-level validation.
+- PostgreSQL persistence for import batches, accepted campaign records, and rejected rows.
+- SHA-256 file fingerprinting for duplicate-import protection.
+- Database-level uniqueness constraints for import batches.
+- Atomic database transactions with rollback on persistence failures.
+- Import row-count reconciliation.
+- Overall and campaign-level CTR, CPC, and CPL calculations.
+- CLI commands for importing campaign CSV files and generating reports.
+- CSV and formatted Excel report exports.
+- Rejected-row reporting with source row numbers and validation errors.
+- Environment-based application configuration.
+- Rotating application logs and sensitive-information redaction.
+- Unit, database integration, and end-to-end pipeline tests.
+- GitHub Actions CI workflow with a PostgreSQL service.
 
-The project does not yet include a dashboard, scheduled imports, a
-report-file exporter, a web API, or automated delivery of reports.
-Metrics are currently calculated in Python; the database schema does not
-define SQL reporting views.
+### Latest local verification
 
-## What the Project Does
+The Week 5 reporting update was verified locally on Windows with Python 3.14.6.
 
-1.  Reads campaign CSV files.
-2.  Checks the CSV header and validates each data row.
-3.  Separates valid campaign records from rejected rows.
-4.  Calculates a SHA-256 fingerprint for the source file.
-5.  Creates an import-batch record in PostgreSQL unless the same file
-    has already been imported.
-6.  Stores accepted rows and rejected-row details in the same database
-    transaction.
-7.  Retrieves accepted records and calculates campaign metrics.
+| Check | Result |
+|---|---|
+| Pytest | 74 passed |
+| Ruff | All checks passed |
+| Python compilation | Successful |
+| Pip dependency check | No broken requirements |
+
+These results reflect the local verification performed after the Week 5 reporting update. GitHub Actions verification should be checked separately on the corresponding pull request.
+
+## What the Application Does
+
+The application processes campaign CSV files through the following workflow:
+
+```text
+Campaign CSV
+     |
+     v
+File and header validation
+     |
+     v
+Row-level validation
+     |
+     +-----------------------------+
+     |                             |
+     v                             v
+Accepted campaign rows       Rejected source rows
+     |                             |
+     +--------------+--------------+
+                    |
+                    v
+           SHA-256 file fingerprint
+                    |
+                    v
+           PostgreSQL transaction
+                    |
+           +--------+---------+
+           |        |         |
+           v        v         v
+         Batch   Accepted  Rejections
+         record   records   and reasons
+                    |
+                    v
+             Import summary
+                    |
+                    v
+          Date-range reporting
+                    |
+                    v
+             CSV or Excel
+                 export
+```
+
+A successfully processed file can contain both accepted and rejected rows.
+
+Rejected rows are stored with their original values, source row numbers, and validation messages. Invalid rows are never silently discarded.
+
+The import summary reports:
+
+- Total rows processed.
+- Accepted rows.
+- Rejected rows.
+- Import batch ID.
+- Whether the file was imported or identified as a duplicate.
+
+Campaign performance reports use accepted records only. Review the import summary and rejected-row details before distributing a report.
 
 ## Input CSV Format
 
-The CSV must contain these six columns. The columns may appear in a
-different order, but their names must match:
+The source CSV must contain the following six columns. Column order may vary, but column names must match.
 
-  -----------------------------------------------------------------------
-  Column                  Description             Validation
-  ----------------------- ----------------------- -----------------------
-  `date`                  Campaign reporting date Required; exact
-                                                  `YYYY-MM-DD` format
+| Column | Description | Validation |
+|---|---|---|
+| `date` | Campaign reporting date | Required; exact `YYYY-MM-DD` format |
+| `campaign` | Campaign name | Required; cannot be blank |
+| `spend` | Advertising cost | Finite, non-negative decimal |
+| `impressions` | Number of impressions | Non-negative integer |
+| `clicks` | Number of clicks | Non-negative integer |
+| `leads` | Number of generated leads | Non-negative integer |
 
-  `campaign`              Campaign name           Required; cannot be
-                                                  blank
+The importer accepts UTF-8 CSV files, including UTF-8 files with a byte-order mark (BOM).
 
-  `spend`                 Advertising cost        Finite, non-negative
-                                                  decimal
+### File-Level Validation
 
-  `impressions`           Number of impressions   Non-negative integer
+Importing stops if the source file:
 
-  `clicks`                Number of clicks        Non-negative integer
+- Does not exist.
+- Is not a regular file.
+- Is empty or has no header.
+- Contains blank or duplicate column names.
+- Has missing or unexpected columns.
+- Contains malformed CSV syntax.
+- Cannot be decoded as UTF-8.
 
-  `leads`                 Number of generated     Non-negative integer
-                          leads
-  -----------------------------------------------------------------------
+### Row-Level Validation
 
-Example only (synthetic data):
+Individual rows are rejected when they contain:
 
-``` csv
-date,campaign,spend,impressions,clicks,leads
-2026-01-01,Example Search Campaign,125.50,10000,250,12
-2026-01-01,Example Social Campaign,80.00,7500,180,9
-```
+- Missing values.
+- Invalid dates.
+- Blank campaign names.
+- Invalid or negative advertising spend.
+- Invalid or negative impression, click, or lead counts.
+- More values than the header defines.
 
-The importer reads UTF-8 files, including UTF-8 files with a byte-order
-mark (BOM).
+Each rejected row retains:
 
-### File-level validation
+- Its original source row number.
+- The values read from the CSV.
+- One or more validation error messages.
 
-The import is stopped if the file is missing, is not a regular file, is
-empty or has no header, has blank or duplicate column names, has missing
-or unexpected columns, contains malformed CSV syntax, or cannot be
-decoded as UTF-8.
+The import process enforces the following reconciliation rule:
 
-### Row-level validation
-
-Each data row is checked independently. The importer records validation
-errors for rows with missing values, invalid dates, blank campaign
-names, invalid or negative spend, invalid or negative counts, or more
-values than the header defines.
-
-A rejected row is retained with its source row number, raw field values,
-and one or more error messages. Invalid rows are not silently discarded.
-
-## Import and Persistence Design
-
-The import flow is:
-
-``` text
-Campaign CSV
-    |
-    v
-Header and file validation
-    |
-    v
-Row-level validation
-    |
-    +--------------------------+
-    |                          |
-    v                          v
-Accepted CampaignRecord    RejectedRow
-    |                          |
-    +------------+-------------+
-                 |
-                 v
-        SHA-256 file fingerprint
-                 |
-                 v
-       PostgreSQL transaction
-                 |
-       +---------+----------+
-       |         |          |
-       v         v          v
-     Batch    Accepted   Rejections
-     record    records    and errors
-       |         |          |
-       +---------+----------+
-                 |
-                 v
-        Import outcome summary
-```
-
-### Duplicate-file protection
-
-The importer calculates SHA-256 from the source file bytes in chunks,
-rather than loading the entire file into memory for hashing.
-
-The `file_sha256` column in `campaign_import_batches` has a unique
-constraint. The repository inserts a batch using
-`ON CONFLICT (file_sha256) DO NOTHING`. If the same file bytes have
-already been imported, the service returns the existing batch details
-with `is_duplicate=True` and does not insert another set of campaign or
-rejection rows.
-
-This is file-level idempotency: files with identical bytes are treated
-as duplicates. Files that contain equivalent campaign data but differ in
-their bytes (for example, because of different line endings or encoding)
-have different hashes.
-
-### Transaction handling
-
-CSV parsing and validation happen before the database transaction
-begins. Once validation is complete, the service uses one PostgreSQL
-connection context for the batch record, accepted campaign rows, and
-rejected-row details.
-
-The service checks that the inserted accepted and rejected row counts
-match the validation results. If a database write or reconciliation
-check raises an exception, the transaction is rolled back. A successful
-connection context exit commits the transaction.
-
-The import outcome includes:
-
-  Field               Meaning
-  ------------------- ---------------------------------------------
-  `batch_id`          Database ID of the import batch
-  `file_sha256`       SHA-256 fingerprint of the source file
-  `source_filename`   Original filename
-  `total_rows`        Number of data rows processed
-  `accepted_rows`     Number of valid rows persisted
-  `rejected_rows`     Number of invalid rows persisted
-  `is_duplicate`      Whether this file had already been imported
-
-The row-count reconciliation rule is:
-
-``` text
+```text
 total_rows = accepted_rows + rejected_rows
 ```
 
-## PostgreSQL Schema
+## Database Design
 
-The schema is maintained in `sql/schema.sql`.
+The PostgreSQL schema is maintained in:
 
-  -----------------------------------------------------------------------
-  Table                               Purpose
-  ----------------------------------- -----------------------------------
-  `campaign_import_batches`           Source filename, SHA-256
-                                      fingerprint, import timestamp, and
-                                      total/accepted/rejected counts
+`sql/schema.sql`
 
-  `campaign_records`                  Validated campaign rows, linked to
-                                      their import batch
+The application uses three main tables.
 
-  `campaign_import_rejections`        Rejected source rows, original
-                                      values in JSONB, and validation
-                                      messages
-  -----------------------------------------------------------------------
+| Table | Purpose |
+|---|---|
+| `campaign_import_batches` | Stores source filename, SHA-256 fingerprint, import timestamp, and row counts |
+| `campaign_records` | Stores validated campaign records linked to their import batch |
+| `campaign_import_rejections` | Stores rejected rows, original values in JSONB, and validation messages |
 
-Database safeguards include:
+### Important Database Constraints
 
--   A unique SHA-256 fingerprint for each import batch.
--   A check constraint reconciling total, accepted, and rejected row
-    counts.
--   Non-negative constraints for spend, impressions, clicks, and leads.
--   A unique `(import_batch_id, source_row_number)` constraint for
-    accepted rows and rejected rows.
--   Foreign keys from campaign and rejection rows to their import batch.
--   Indexes on campaign date and on campaign name plus date.
+- Each import batch has a unique SHA-256 fingerprint.
+- Total rows must equal accepted rows plus rejected rows.
+- Advertising spend cannot be negative or non-finite.
+- Impressions, clicks, and leads cannot be negative.
+- Accepted records have unique `(import_batch_id, source_row_number)` pairs.
+- Rejected records have unique `(import_batch_id, source_row_number)` pairs.
+- Accepted and rejected records reference their parent import batch through foreign keys.
+- Deleting an import batch cascades to its associated records.
 
-Deleting an import batch cascades to its accepted and rejected rows.
+Indexes support campaign-date and campaign-name/date reporting queries.
 
-## Performance Metrics
+### Duplicate-File Protection
 
-Metrics are implemented in `src/marketing_reporting/metrics.py` and use
-Python's `Decimal` for monetary and ratio calculations.
+The importer calculates a SHA-256 hash from the original source file bytes.
 
-  --------------------------------------------------------------------------------
-  Metric                  Formula                          Result
-  ----------------------- -------------------------------- -----------------------
-  Click-through rate      `(clicks / impressions) × 100`   Percentage
-  (CTR)
+The database enforces uniqueness on this hash.
 
-  Cost per click (CPC)    `spend / clicks`                 Spend per click
+If the exact same file bytes are imported again:
 
-  Cost per lead (CPL)     `spend / leads`                  Spend per lead
-  --------------------------------------------------------------------------------
+- The existing import batch is returned.
+- No new import batch is created.
+- No additional accepted records are inserted.
+- No additional rejected records are inserted.
 
-A metric is returned as `None` when its denominator is zero. It is not
-reported as zero.
+This is **file-level idempotency**.
 
-Two calculation levels are available:
+Two files containing equivalent campaign values but different bytes, such as different line endings or encoding, have different hashes and are treated as separate imports.
 
--   `calculate_campaign_metrics(record)` calculates metrics for one
-    `CampaignRecord`.
--   `summarize_campaigns(records)` totals spend, impressions, clicks,
-    and leads across the supplied records, then calculates CTR, CPC, and
-    CPL from those totals.
+### Transaction Management
 
-The aggregate metrics are calculated from the combined totals, not by
-taking a simple average of each row's ratios.
-`CampaignSummary.campaign_count` is the number of records processed by
-the function; it is not a distinct count of campaign names.
+The CSV is validated before database persistence begins.
 
-## Requirements
+The following operations are performed within one database transaction:
 
--   Python environment compatible with the configured Python 3.14 Ruff
-    target.
--   PostgreSQL.
--   `psql` command-line client for applying the schema (or another
-    PostgreSQL client).
--   Dependencies listed in `requirements.txt`.
+1. Create the import batch.
+2. Insert accepted campaign records.
+3. Insert rejected campaign records.
+4. Verify row-count reconciliation.
+5. Commit the transaction.
 
-Main dependencies:
+If persistence fails or inserted row counts do not match the validated counts, the transaction is rolled back.
 
-  Package             Purpose
-  ------------------- -------------------------------------
-  `psycopg[binary]`   PostgreSQL connectivity
-  `python-dotenv`     Loading local environment variables
-  `pytest`            Automated tests
-  `ruff`              Linting and import checks
+This prevents partially persisted imports.
 
-## Local Setup (PowerShell)
+## Campaign Performance Metrics
 
-Run the following commands from the repository root.
+The application calculates metrics from aggregate campaign totals rather than averaging individual record ratios.
 
-### 1. Create and activate a virtual environment
+| Metric | Formula | Zero Denominator |
+|---|---|---|
+| CTR (%) | `clicks / impressions * 100` | N/A |
+| CPC | `spend / clicks` | N/A |
+| CPL | `spend / leads` | N/A |
 
-``` powershell
-py -3.14 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
+Definitions:
+
+- **CTR:** Click-through rate.
+- **CPC:** Cost per click.
+- **CPL:** Cost per lead.
+
+Python's `Decimal` type is used for monetary calculations and ratios.
+
+When a denominator is zero, the corresponding metric is represented as `None`, rather than incorrectly reporting zero.
+
+CSV export values are rounded to two decimal places.
+
+Excel reports contain two worksheets:
+
+- `Summary`: Overall campaign performance.
+- `Campaigns`: Individual campaign performance.
+
+## Sample Data and Manual Calculation
+
+The repository includes:
+
+`data/week5_sample_campaigns.csv`
+
+This file contains six synthetic campaign records covering 1–3 November 2026.
+
+The independently calculated expected totals are:
+
+| Metric | Expected Value |
+|---|---:|
+| Total Spend | 561.75 |
+| Total Impressions | 27,700 |
+| Total Clicks | 1,215 |
+| Total Leads | 105 |
+| CTR | 4.39% |
+| CPC | 0.46 |
+| CPL | 5.35 |
+
+The calculations are:
+
+```text
+CTR = (1,215 / 27,700) * 100
+    = 4.39%
+
+CPC = 561.75 / 1,215
+    = 0.46
+
+CPL = 561.75 / 105
+    = 5.35
 ```
 
-If the Python launcher does not expose `-3.14` on your machine, use the
-Python version installed for your development environment.
+The automated sample-data tests verify these expected totals and the rounded CSV export values.
 
-### 2. Configure environment variables
+## Local Setup (Windows PowerShell)
 
-Create a local `.env` file from the example:
+Run all commands from the repository root.
 
-``` powershell
+### 1. Create and Activate a Virtual Environment
+
+```powershell
+py -3.14 -m venv .venv
+
+.\.venv\Scripts\Activate.ps1
+
+python -m pip install --upgrade pip
+
+python -m pip install -e . -r requirements.txt
+```
+
+### 2. Configure Environment Variables
+
+Create a local environment file:
+
+```powershell
 Copy-Item .env.example .env
 ```
 
-Edit `.env` and set the real PostgreSQL credentials. The example file
-contains:
+Edit `.env` and replace the placeholder password with your local PostgreSQL password.
 
-``` dotenv
-DATABASE_URL=postgresql://marketing_reporting_user:replace_with_password@localhost:5432/marketing_reporting_db
-TEST_DATABASE_URL=postgresql://marketing_reporting_user:replace_with_password@localhost:5432/marketing_reporting_test_db
+Example configuration:
+
+```dotenv
+DATABASE_URL=postgresql://marketing_reporting_user:YOUR_PASSWORD@localhost:5432/marketing_reporting_db
+
+TEST_DATABASE_URL=postgresql://marketing_reporting_user:YOUR_PASSWORD@localhost:5432/marketing_reporting_test_db
+
+APP_ENV=development
+
+LOG_LEVEL=INFO
+
+LOG_FILE=logs/marketing_reporting.log
 ```
 
-Use separate development and test databases. Do not point
-`TEST_DATABASE_URL` at a development or production database. The
-integration-test fixture explicitly checks that the connected database
-is named `marketing_reporting_test_db`.
+Keep development and test databases separate.
 
-Do not commit `.env` or real credentials.
+The integration-test fixture requires `TEST_DATABASE_URL` to point to:
 
-### 3. Create the PostgreSQL role and databases
+`marketing_reporting_test_db`
 
-Using a PostgreSQL administrator account, create the application role
-and the two databases. Replace the example password with a secure local
-password:
+Never commit `.env` or real database credentials.
 
-``` sql
+### 3. Create the PostgreSQL Role and Databases
+
+Using a PostgreSQL administrator account, run the following SQL once.
+
+Choose a secure local password.
+
+```sql
 CREATE ROLE marketing_reporting_user
-    WITH LOGIN PASSWORD 'replace_with_password';
+    WITH LOGIN PASSWORD 'YOUR_PASSWORD';
 
 CREATE DATABASE marketing_reporting_db
     OWNER marketing_reporting_user;
@@ -323,171 +332,327 @@ CREATE DATABASE marketing_reporting_test_db
     OWNER marketing_reporting_user;
 ```
 
-If the role or databases already exist, do not run the corresponding
-`CREATE` statement again; use the existing local setup or create a
-dedicated test database with the expected name.
+If the role or databases already exist, do not run the corresponding `CREATE` statements again.
 
-### 4. Apply the schema to both databases
+### 4. Apply the Database Schema
 
-The test fixture checks that the required tables already exist; it does
-not create them. Apply the schema to the development database and the
-dedicated test database.
+Apply the schema to both databases:
 
-``` powershell
+```powershell
 psql "postgresql://marketing_reporting_user:YOUR_PASSWORD@localhost:5432/marketing_reporting_db" -f sql/schema.sql
 
 psql "postgresql://marketing_reporting_user:YOUR_PASSWORD@localhost:5432/marketing_reporting_test_db" -f sql/schema.sql
 ```
 
-Replace `YOUR_PASSWORD` with the password used for the PostgreSQL role.
-These connection strings are examples; use the host, port, username, and
-password configured for your PostgreSQL installation.
+Replace `YOUR_PASSWORD` with the password configured for your PostgreSQL role.
 
-## Import a CSV File
+## Run the Application
 
-The repository uses a `src/` layout. For direct local execution from
-PowerShell, set `PYTHONPATH` to `src`:
+The package is installed in editable mode. Commands can be executed from the repository root.
 
-``` powershell
-$env:PYTHONPATH = "src"
+### View Available Commands
+
+```powershell
+python -m marketing_reporting --help
 ```
 
-Then run the import service with the path to your CSV file:
+### Import Campaign Data
 
-``` powershell
-python -c "from marketing_reporting.import_service import CampaignImportService; print(CampaignImportService().import_file('path/to/campaigns.csv'))"
+Import a CSV file:
+
+```powershell
+python -m marketing_reporting import data/week5_sample_campaigns.csv
 ```
 
-Replace `path/to/campaigns.csv` with the actual path to your input file.
+To display rejected source row numbers and validation reasons:
 
-A successful first import returns an outcome with `is_duplicate=False`.
-Importing the exact same file bytes again returns the existing batch
-with `is_duplicate=True`.
-
-## Calculate Metrics for an Imported Batch
-
-The repository can retrieve accepted records for a batch. The metrics
-module can then calculate the aggregate summary:
-
-``` python
-from marketing_reporting.database import get_connection
-from marketing_reporting.import_service import CampaignImportService
-from marketing_reporting.metrics import summarize_campaigns
-from marketing_reporting.repositories import CampaignRepository
-
-outcome = CampaignImportService().import_file("path/to/campaigns.csv")
-
-with get_connection() as connection:
-    records = CampaignRepository.list_by_batch(
-        connection,
-        outcome.batch_id,
-    )
-
-summary = summarize_campaigns(records)
-print(summary)
+```powershell
+python -m marketing_reporting import data/week5_sample_campaigns.csv --show-rejections
 ```
 
-Run this snippet from the repository root with `PYTHONPATH=src` set, and
-with `.env` configured. It prints the Python summary object; it does not
-create a formatted report file.
+The import summary displays the batch ID, total rows, accepted rows, and rejected rows.
 
-## Automated Tests and Quality Checks
+If the same file bytes have already been imported, the application reports that the existing batch was reused.
 
-The project uses pytest. Database-backed tests require a running
-PostgreSQL server, a correctly configured `TEST_DATABASE_URL`, and the
-schema applied to the dedicated test database.
+**Important:** If your development database already contains previously imported sample data, do not repeatedly import a different sample file into that database without checking its SHA-256 fingerprint and the expected reporting totals.
 
-Run the test suite:
+Use a separate empty development database for a fresh demonstration when necessary.
 
-``` powershell
+### Generate a CSV Report
+
+```powershell
+python -m marketing_reporting report `
+    --start-date 2026-11-01 `
+    --end-date 2026-11-03 `
+    --format csv `
+    --output reports/sample_campaign_report.csv
+```
+
+### Generate an Excel Report
+
+```powershell
+python -m marketing_reporting report `
+    --start-date 2026-11-01 `
+    --end-date 2026-11-03 `
+    --format excel `
+    --output reports/sample_campaign_report.xlsx
+```
+
+If `--output` is omitted, the report is saved under `reports/` using a date-based filename.
+
+The generated `reports/` directory and application logs are excluded from Git through `.gitignore`.
+
+## Week 5 SQL Practice: JOIN and GROUP BY
+
+The repository includes:
+
+`sql/week5_reporting_practice.sql`
+
+Run the queries after applying `sql/schema.sql` and importing the sample campaign CSV.
+
+### JOIN
+
+The first query joins:
+
+- `campaign_records`
+- `campaign_import_batches`
+
+The relationship is:
+
+```sql
+campaign_records.import_batch_id =
+campaign_import_batches.id
+```
+
+This allows campaign records to be retrieved together with their original import batch information.
+
+### GROUP BY
+
+The second query groups campaign records by `campaign_name`.
+
+It calculates:
+
+- Record count.
+- Total spend.
+- Total impressions.
+- Total clicks.
+- Total leads.
+- CTR.
+- CPC.
+- CPL.
+
+`SUM()` calculates aggregate values, while `COUNT()` counts records.
+
+`NULLIF()` prevents division-by-zero errors.
+
+### JOIN and GROUP BY Together
+
+The third query combines both operations to calculate accepted campaign totals by their source import batch.
+
+### Learning Exercise
+
+Practise explaining these concepts without referring to the SQL file:
+
+1. What is the purpose of a JOIN?
+2. Why do we join `campaign_records` with `campaign_import_batches`?
+3. What is the relationship between the two tables?
+4. What does GROUP BY do?
+5. Why do we use SUM() and COUNT()?
+6. Why is NULLIF() important in performance metric calculations?
+
+## Quality Checks and Testing
+
+A local PostgreSQL server must be running.
+
+The project-root `.env` must contain a valid `TEST_DATABASE_URL`, and the test database must have the required schema applied before running database integration tests.
+
+Run the complete test suite:
+
+```powershell
 python -m pytest -v
 ```
 
 Run Ruff:
 
-``` powershell
+```powershell
 python -m ruff check src tests
 ```
 
-Compile the source and tests:
+Compile Python source and test files:
 
-``` powershell
+```powershell
 python -m compileall -q src tests
 ```
 
-Check installed dependency compatibility:
+Check installed dependencies:
 
-``` powershell
+```powershell
 python -m pip check
 ```
 
-The database fixture:
+### Latest Verified Results
 
--   Loads the project-root `.env` file.
--   Requires `TEST_DATABASE_URL`.
--   Verifies the configured database name is
-    `marketing_reporting_test_db`.
--   Verifies the required import tables exist.
--   Wraps each database test in a transaction and rolls it back during
-    cleanup.
+The Week 5 reporting update was locally verified with the following results:
 
-The latest local verification shared for this project reported 43
-passing tests and successful Ruff, compilation, and dependency checks.
-Re-run the commands above after making changes.
+```text
+74 passed
+
+All checks passed!
+
+No broken requirements found.
+```
+
+Python compilation also completed successfully.
+
+These are local verification results. GitHub Actions results should be reviewed independently on the corresponding pull request.
+
+### GitHub Actions CI
+
+The repository includes:
+
+`.github/workflows/ci.yml`
+
+The workflow is configured to run on pushes and pull requests targeting `main`.
+
+It performs the following steps:
+
+1. Checks out the repository.
+2. Sets up Python 3.14.6.
+3. Starts a PostgreSQL 16 service.
+4. Installs application and testing dependencies.
+5. Initializes the test database schema.
+6. Checks installed dependencies.
+7. Compiles Python files.
+8. Runs Ruff.
+9. Executes the pytest suite.
+
+The PostgreSQL service allows database integration tests to run in the CI environment without relying on a developer's local database.
+
+### Database Test Isolation
+
+The database test fixture:
+
+- Loads the project-root `.env`.
+- Requires `TEST_DATABASE_URL`.
+- Verifies the expected test database name.
+- Checks that the required tables exist.
+- Opens a PostgreSQL transaction for each test.
+- Rolls back the transaction during cleanup.
+
+Development database access is not permitted through the integration-test fixture.
 
 ## Project Structure
 
-``` text
-.
-├── .env.example
-├── .gitignore
-├── pyproject.toml
-├── requirements.txt
+```text
+marketing-reporting-automation/
+|
+├── .github/
+│   └── workflows/
+│       └── ci.yml
+|
+├── data/
+│   └── week5_sample_campaigns.csv
+|
+├── docs/
+│   ├── agency_reporting_problem_statement.md
+│   └── week5_completion_checklist.md
+|
 ├── sql/
-│   └── schema.sql
+│   ├── schema.sql
+│   └── week5_reporting_practice.sql
+|
 ├── src/
 │   └── marketing_reporting/
+│       ├── __init__.py
+│       ├── __main__.py
+│       ├── cli.py
+│       ├── config.py
 │       ├── csv_importer.py
 │       ├── database.py
 │       ├── import_service.py
+│       ├── logging_config.py
 │       ├── metrics.py
+│       ├── report_exporter.py
+│       ├── reporting.py
 │       └── repositories.py
-└── tests/
-    ├── conftest.py
-    ├── test_csv_importer.py
-    ├── test_database.py
-    ├── test_import_service.py
-    ├── test_import_service_integration.py
-    └── test_repositories.py
+|
+├── tests/
+│   ├── conftest.py
+│   ├── test_cli.py
+│   ├── test_config.py
+│   ├── test_csv_importer.py
+│   ├── test_database.py
+│   ├── test_full_pipeline.py
+│   ├── test_import_service.py
+│   ├── test_import_service_integration.py
+│   ├── test_logging_config.py
+│   ├── test_metrics.py
+│   ├── test_report_exporter.py
+│   ├── test_reporting.py
+│   ├── test_repositories.py
+│   └── test_sample_campaigns.py
+|
+├── .env.example
+├── .gitignore
+├── pyproject.toml
+├── README.md
+└── requirements.txt
 ```
 
-## Current Scope and Next Steps
+## Week 5 Deliverables
 
-Implemented:
+This repository is the campaign-reporting workstream of Week 5.
 
--   CSV file and row validation.
--   PostgreSQL connection configuration.
--   Import-batch, accepted-row, and rejected-row repositories.
--   Atomic CSV import persistence.
--   SHA-256 duplicate-file detection.
--   Per-record and aggregate marketing metrics.
--   Unit and database integration tests.
+Supporting documentation:
 
-Not yet implemented:
+- [Agency Reporting Problem Statement](docs/agency_reporting_problem_statement.md)
+- [Week 5 Completion Checklist](docs/week5_completion_checklist.md)
+- [SQL JOIN and GROUP BY Practice](sql/week5_reporting_practice.sql)
 
--   A command-line interface with argument parsing.
--   A formatted CSV, Excel, PDF, or HTML report exporter.
--   SQL reporting views or materialized views.
--   Scheduled imports or workflow orchestration.
--   A dashboard or web API.
--   Automated report delivery and approval.
+The Week 5 roadmap also includes a separate lead-event tracking workstream. That work belongs to the lead-management project and is not implemented in this campaign-reporting repository.
 
-These are potential future milestones; they should not be described as
-current capabilities until implemented and tested.
+## Scope and Limitations
 
-## Data Disclaimer
+This repository focuses on importing, validating, storing, analysing, and exporting marketing campaign performance data.
 
-The project is developed with synthetic campaign data. Example campaign
-names, dates, and figures in this README are illustrative only and are
-not actual client, advertising-platform, or business-performance data.
-Use only data you are authorized to process.
+The following features are outside the current implementation scope:
+
+- Advertising-platform API integrations.
+- Automatic campaign data downloads.
+- A web dashboard or REST API.
+- Scheduled report generation.
+- Email notifications and automated report delivery.
+- Approval workflows.
+- AI-generated campaign explanations or optimisation recommendations.
+- Hosted production deployment.
+- Cloud database operations.
+
+These features should only be described as implemented after they have been developed and tested.
+
+The current reporting prototype is designed for local development, testing, and portfolio demonstration.
+
+## Data and Security
+
+All included campaign records are synthetic.
+
+They do not represent actual client data or live advertising-platform exports.
+
+Use only data you are authorised to process.
+
+Security practices:
+
+- Keep database credentials in `.env` or an approved secrets manager.
+- Never commit real credentials.
+- Do not expose database URLs or API keys in logs.
+- Avoid sharing sensitive information in screenshots or demonstrations.
+- Keep development and test databases separate.
+
+---
+
+**Project:** Marketing Reporting Automation
+
+**Technology:** Python, PostgreSQL, Psycopg, pytest, Ruff, openpyxl, GitHub Actions
+
+**Roadmap:** AI Automation Engineer Career Roadmap — Week 5
+
+**Project Type:** Campaign Reporting Automation Prototype
