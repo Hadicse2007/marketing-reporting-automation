@@ -12,15 +12,17 @@ from pathlib import Path
 import psycopg
 
 from .database import get_connection
+from .import_service import CampaignImportService
 from .logging_config import configure_logging
 from .report_exporter import (
     export_report_csv,
     export_report_excel,
 )
 from .reporting import generate_campaign_report
+from .repositories import RejectionRepository
 
 logger = logging.getLogger(__name__)
-configure_logging()
+
 
 def _format_metric(
     value: Decimal | None,
@@ -35,6 +37,7 @@ def _format_metric(
     )
 
     return f"{rounded:.2f}{suffix}"
+
 
 def _parse_date(value: str) -> date:
     try:
@@ -95,6 +98,21 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional output file path.",
     )
 
+    import_parser = subparsers.add_parser(
+        "import",
+        help="Validate and import a campaign CSV file.",
+    )
+    import_parser.add_argument(
+        "csv_file",
+        type=Path,
+        help="Path to the campaign CSV file.",
+    )
+    import_parser.add_argument(
+        "--show-rejections",
+        action="store_true",
+        help="Display each rejected source row and its validation errors.",
+    )
+
     return parser
 
 
@@ -113,6 +131,56 @@ def _default_output_path(
     return Path("reports") / filename
 
 
+def _run_import(args: argparse.Namespace) -> int:
+    outcome = CampaignImportService().import_file(args.csv_file)
+
+    status = (
+        "Duplicate skipped; existing batch reused"
+        if outcome.is_duplicate
+        else "Imported"
+    )
+
+    logger.info(
+        "Campaign CSV import command completed: "
+        "batch_id=%d duplicate=%s total_rows=%d "
+        "accepted_rows=%d rejected_rows=%d",
+        outcome.batch_id,
+        outcome.is_duplicate,
+        outcome.total_rows,
+        outcome.accepted_rows,
+        outcome.rejected_rows,
+    )
+
+    print("\nCampaign CSV Import Completed")
+    print("------------------------------")
+    print(f"Status: {status}")
+    print(f"Batch ID: {outcome.batch_id}")
+    print(f"File: {outcome.source_filename}")
+    print(f"Rows processed: {outcome.total_rows}")
+    print(f"Accepted rows: {outcome.accepted_rows}")
+    print(f"Rejected rows: {outcome.rejected_rows}")
+
+    if args.show_rejections and outcome.rejected_rows:
+        with get_connection() as conn:
+            rejected_rows = RejectionRepository.list_by_batch(
+                conn,
+                outcome.batch_id,
+            )
+
+        print("\nRejected row details:")
+        for rejected in rejected_rows:
+            errors = "; ".join(rejected.errors)
+            print(f"  Row {rejected.row_number}: {errors}")
+
+    elif outcome.rejected_rows:
+        print(
+            "Use --show-rejections to display row numbers "
+            "and validation reasons."
+        )
+
+    return 0
+
+
 def _run_report(args: argparse.Namespace) -> int:
     if args.start_date > args.end_date:
         raise ValueError(
@@ -125,11 +193,11 @@ def _run_report(args: argparse.Namespace) -> int:
         args.format,
     )
     logger.info(
-    "Generating campaign report: "
-    "start_date=%s end_date=%s format=%s",
-    args.start_date,
-    args.end_date,
-    args.format,
+        "Generating campaign report: "
+        "start_date=%s end_date=%s format=%s",
+        args.start_date,
+        args.end_date,
+        args.format,
     )
 
     with get_connection() as conn:
@@ -153,11 +221,11 @@ def _run_report(args: argparse.Namespace) -> int:
     summary = report.overall_summary
 
     logger.info(
-    "Campaign report generated successfully: "
-    "campaigns=%d records=%d output=%s",
-    len(report.campaigns),
-    summary.campaign_count,
-    exported_path,
+        "Campaign report generated successfully: "
+        "campaigns=%d records=%d output=%s",
+        len(report.campaigns),
+        summary.campaign_count,
+        exported_path,
     )
 
     print("\nMarketing Campaign Report Generated")
@@ -170,7 +238,7 @@ def _run_report(args: argparse.Namespace) -> int:
     print(f"Total clicks: {summary.total_clicks}")
     print(f"Total leads: {summary.total_leads}")
     print(
-    f"CTR: {_format_metric(summary.ctr_percent, '%')}"
+        f"CTR: {_format_metric(summary.ctr_percent, '%')}"
     )
     print(f"CPC: {_format_metric(summary.cpc)}")
     print(f"CPL: {_format_metric(summary.cpl)}")
@@ -184,22 +252,27 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
-        configure_logging()
+        if argv is None:
+            configure_logging()
 
         logger.info(
             "CLI command started: %s",
             args.command,
         )
 
-        if args.command == "report":
+        if args.command == "import":
+            exit_code = _run_import(args)
+        elif args.command == "report":
             exit_code = _run_report(args)
+        else:
+            return 2
 
-            logger.info(
-                "CLI command completed: %s",
-                args.command,
-            )
+        logger.info(
+            "CLI command completed: %s",
+            args.command,
+        )
 
-            return exit_code
+        return exit_code
 
     except (
         psycopg.Error,

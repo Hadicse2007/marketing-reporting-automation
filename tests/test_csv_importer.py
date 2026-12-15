@@ -169,7 +169,7 @@ def test_missing_file_raises_file_not_found(
 
 def test_sample_campaign_csv_contains_valid_records() -> None:
     project_root = Path(__file__).resolve().parents[1]
-    sample_path = project_root / "data" / "sample_campaigns.csv"
+    sample_path = project_root / "data" / "week5_sample_campaigns.csv"
 
     result = read_campaign_csv(sample_path)
 
